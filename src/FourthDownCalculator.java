@@ -3,7 +3,6 @@ import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 
 import javax.swing.*;
-import java.io.BufferedReader;
 import java.io.FileReader;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -14,21 +13,20 @@ public class FourthDownCalculator {
 
     public static void main(String[] args) throws IOException {
         int[] inputs = getInput();
-
+        String offensiveTeam = getOffensiveTeam();
+        String defensiveTeam = getDefensiveTeam(offensiveTeam);
         int yardsNeeded = inputs[0];
         int yardsFromEndZone = inputs[1];
         int scoreDifference = inputs[2];
         int timeRemaining = inputs[3];
 
         ArrayList<FourthDownPlay> plays = readNFLData();
+        
+        System.out.println("Defensive team: " + defensiveTeam);
 
         double conversionRateBasedOnDistance = calculateConversionRateByDistance(plays, yardsNeeded);
 
         double conversionRateBySituation = calculateConversionRateBySituation(plays, yardsNeeded, yardsFromEndZone);
-
-        System.out.println("conversionRateBasedOnDistance = " + conversionRateBasedOnDistance);
-
-        System.out.println("ConversionRateBySituation = " + conversionRateBySituation);
 
         String statisticalSource = "Distance and Field Position";
 
@@ -36,15 +34,40 @@ public class FourthDownCalculator {
 
         if (playsCounted < 20) {
             conversionRateBySituation = conversionRateBasedOnDistance;
-
             statisticalSource = "Distance Only";
-
             playsCounted = countMatchingPlaysByDistance(plays, yardsNeeded);
         }
 
-        String decision = makeDecision(inputs, conversionRateBySituation, playsCounted);
+        int teamPlaysCounted = countMatchingPlaysByTeamSituation(plays, offensiveTeam, yardsNeeded, yardsFromEndZone);
 
+        int defensivePlaysCounted = countMatchingPlaysByDefensiveTeamSituation(plays, defensiveTeam, yardsNeeded, yardsFromEndZone);
+
+        double defensiveConversionRate = calculateConversionRateAllowedByTeamSituation(plays, defensiveTeam, yardsNeeded, yardsFromEndZone);
+
+        System.out.println("Defensive matching plays: " + defensivePlaysCounted);
+        System.out.println("Defensive conversion rate: " + defensiveConversionRate);
+
+        if (teamPlaysCounted >= 20) {
+            conversionRateBySituation = calculateConversionRateByTeamSituation(plays, offensiveTeam, yardsNeeded, yardsFromEndZone);
+            playsCounted = teamPlaysCounted;
+            statisticalSource = "Team, Distance and Field Position";
+        }
+        if(teamPlaysCounted >= 20 && defensivePlaysCounted >= 20){
+            double offensiveRate = calculateConversionRateByTeamSituation(plays, offensiveTeam, yardsNeeded, yardsFromEndZone);
+
+            conversionRateBySituation = calculateMatchupConversionRate(offensiveRate, defensiveConversionRate, teamPlaysCounted, defensivePlaysCounted);
+
+            playsCounted = Math.min(teamPlaysCounted, defensivePlaysCounted);
+
+            statisticalSource = "Offensive and Defensive Matchup";
+        }
+
+        System.out.println("Offensive team: " + offensiveTeam);
+        System.out.println("Conversion rate: " + conversionRateBySituation);
         System.out.println("Matching plays: " + playsCounted);
+        System.out.println("Statistical source: " + statisticalSource);
+
+        String decision = makeDecision(inputs, conversionRateBySituation, playsCounted);
 
         displayResult(decision, conversionRateBySituation, playsCounted, statisticalSource);
     }
@@ -228,31 +251,6 @@ public class FourthDownCalculator {
         }
     }
 
-    public static ArrayList<FourthDownPlay> readData() throws IOException {
-        ArrayList<FourthDownPlay> plays = new ArrayList<>();
-
-        FileReader file = new FileReader("fourth_down_data.csv");
-
-        BufferedReader reader = new BufferedReader(file);
-
-        String line = reader.readLine();
-
-        while ((line = reader.readLine()) != null) {
-            String[] data = line.split(",");
-            System.out.println(data[0] + " | " + data[1] + " | " + data[2] + " | " + data[3]);
-            int yardsNeeded = Integer.parseInt(data[0]);
-            int yardsToEndzone = Integer.parseInt(data[1]);
-            int yardsGained = Integer.parseInt(data[2]);
-            boolean converted = Boolean.parseBoolean(data[3]);
-            plays.add(new FourthDownPlay(yardsNeeded, yardsToEndzone, yardsGained, converted));
-        }
-
-        reader.close();
-
-        System.out.println("Plays Sizde = " + plays.size());
-
-        return plays;
-    }
 
     public static double calculateConversionRate(ArrayList<FourthDownPlay> arr) {
         if (arr.size() == 0)
@@ -322,46 +320,49 @@ public class FourthDownCalculator {
 
 
     public static ArrayList<FourthDownPlay> readNFLData() throws IOException {
-        int count = 0;
         ArrayList<FourthDownPlay> plays = new ArrayList<>();
 
-        FileReader file = new FileReader("play_by_play_2025.csv");
+        for(int year = 2022; year <= 2026; year++) {
+            FileReader file = new FileReader("Data/play_by_play_"+ year +".csv");
 
-        CSVParser parser = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get().parse(file);
+            CSVParser parser = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get().parse(file);
 
-        int sucessfulConversions = 0;
 
-        for (CSVRecord record : parser) {
-            String downString = record.get("down");
-            if (downString.isEmpty())
-                continue;
-
-            int down = Integer.parseInt(downString);
-            if (down != 4)
-                continue;
-
-            String playType = record.get("play_type");
-            if (playType.equals("run") || playType.equals("pass")) {
-                String yardsNeededString = record.get("ydstogo");
-                String yardsToEndZoneString = record.get("yardline_100");
-                String yardsGainedString = record.get("yards_gained");
-
-                if (yardsNeededString.isEmpty() || yardsToEndZoneString.isEmpty() || yardsGainedString.isEmpty())
+            for (CSVRecord record : parser) {
+                String downString = record.get("down");
+                if (downString.isEmpty())
                     continue;
 
-                int yardsNeededInt = Integer.parseInt(yardsNeededString);
-                int yardsToEndZoneInt = Integer.parseInt(yardsToEndZoneString);
-                int yardsGainedInt = Integer.parseInt(yardsGainedString);
-                String convertedString = record.get("fourth_down_converted");
-                boolean convertedBoolean = convertedString.equals("1");
+                int down = Integer.parseInt(downString);
+                if (down != 4)
+                    continue;
 
-                FourthDownPlay play = new FourthDownPlay(yardsNeededInt, yardsToEndZoneInt, yardsGainedInt, convertedBoolean);
+                String playType = record.get("play_type");
+                if (playType.equals("run") || playType.equals("pass")) {
+                    String yardsNeededString = record.get("ydstogo");
+                    String yardsToEndZoneString = record.get("yardline_100");
+                    String yardsGainedString = record.get("yards_gained");
+                    String offensiveTeam = record.get("posteam");
+                    String defensiveTeam = record.get("defteam");
 
-                plays.add(play);
+                    if (yardsNeededString.isEmpty() || yardsToEndZoneString.isEmpty() || yardsGainedString.isEmpty() || offensiveTeam.isEmpty() || defensiveTeam.isEmpty())
+                        continue;
+
+                    int yardsNeededInt = Integer.parseInt(yardsNeededString);
+                    int yardsToEndZoneInt = Integer.parseInt(yardsToEndZoneString);
+                    int yardsGainedInt = Integer.parseInt(yardsGainedString);
+                    String convertedString = record.get("fourth_down_converted");
+                    boolean convertedBoolean = convertedString.equals("1");
+
+                    FourthDownPlay play = new FourthDownPlay(yardsNeededInt, yardsToEndZoneInt, yardsGainedInt, convertedBoolean, offensiveTeam, defensiveTeam);
+
+                    plays.add(play);
+                }
             }
+            parser.close();
+            System.out.println("Finished loading season: " + year);
         }
         System.out.println("Objects created: " + plays.size());
-        parser.close();
         return plays;
     }
 
@@ -382,6 +383,173 @@ public class FourthDownCalculator {
             }
         }
         return count;
+    }
+
+    public static double calculateConversionRateByTeam(ArrayList<FourthDownPlay> plays, String team){
+        double teamPlays = 0;
+        double conversions = 0;
+        for(int i = 0; i < plays.size(); i ++){
+            if(plays.get(i).getOffensiveTeam().equals(team)){
+                teamPlays++;
+                if(plays.get(i).isConverted())
+                    conversions++;
+            }
+        }
+        if(teamPlays != 0){
+            return conversions/teamPlays * 100;
+        }
+        else{
+            return 0;
+        }
+    }
+
+    public static double calculateConversionRateByTeamSituation(ArrayList<FourthDownPlay> plays, String team, int yardsNeeded, int yardsToEndzone){
+        double output = 0;
+        double eligiblePlays = 0;
+
+        for(int i = 0; i < plays.size(); i++)
+        {
+            if(team.equals(plays.get(i).getOffensiveTeam())) {
+                if(yardsNeeded == plays.get(i).getYardsNeeded()){
+                    if (Math.abs(yardsToEndzone - plays.get(i).getYardsToEndzone()) <= 10){
+                        if(plays.get(i).isConverted()){
+                            output ++;
+                            eligiblePlays ++;
+                        }
+                        else{
+                            eligiblePlays ++;
+                        }
+                    }
+                }
+            }
+        }
+        if(eligiblePlays == 0)
+            return 0;
+        return output/eligiblePlays * 100;
+    }
+    public static int countMatchingPlaysByTeamSituation(ArrayList<FourthDownPlay> plays, String team, int yardsNeeded, int yardsToEndzone){
+        int eligiblePlays = 0;
+
+        for(int i = 0; i < plays.size(); i++)
+        {
+            if(team.equals(plays.get(i).getOffensiveTeam())) {
+                if(yardsNeeded == plays.get(i).getYardsNeeded()){
+                    if (Math.abs(yardsToEndzone - plays.get(i).getYardsToEndzone()) <= 10){
+                            eligiblePlays ++;
+                    }
+                }
+            }
+        }
+        return eligiblePlays;
+    }
+    public static String getOffensiveTeam(){
+        String[] teams = {
+                "ARI", "ATL", "BAL", "BUF",
+                "CAR", "CHI", "CIN", "CLE",
+                "DAL", "DEN", "DET", "GB",
+                "HOU", "IND", "JAX", "KC",
+                "LA", "LAC", "LV", "MIA",
+                "MIN", "NE", "NO", "NYG",
+                "NYJ", "PHI", "PIT", "SEA",
+                "SF", "TB", "TEN", "WAS"
+        };
+        String selected = (String) JOptionPane.showInputDialog(null, "What is your Offensive Team:", "Select an Option", JOptionPane.QUESTION_MESSAGE, null, teams, teams[0]);
+        if (selected == null)
+            System.exit(0);
+        return selected;
+    }
+
+    public static String getDefensiveTeam(String offensiveTeam){
+        String[] teams = {
+                "ARI", "ATL", "BAL", "BUF",
+                "CAR", "CHI", "CIN", "CLE",
+                "DAL", "DEN", "DET", "GB",
+                "HOU", "IND", "JAX", "KC",
+                "LA", "LAC", "LV", "MIA",
+                "MIN", "NE", "NO", "NYG",
+                "NYJ", "PHI", "PIT", "SEA",
+                "SF", "TB", "TEN", "WAS"
+        };
+
+        ArrayList<String> availableTeams = new ArrayList<>();
+
+        for (String team : teams) {
+            if (!team.equals(offensiveTeam)) {
+                availableTeams.add(team);
+            }
+        }
+
+        String selected = (String) JOptionPane.showInputDialog(null, "What is your Defensive Team:", "Select an Option", JOptionPane.QUESTION_MESSAGE, null, availableTeams.toArray(), availableTeams.get(0));
+        if (selected == null)
+            System.exit(0);
+        return selected;
+    }
+
+    public static double calculateConversionRateAllowedByTeam(ArrayList<FourthDownPlay> plays, String team){
+        double output = 0;
+        double eligiblePlays = 0;
+
+        for(int i = 0; i < plays.size(); i++) {
+            if(team.equals(plays.get(i).getDefensiveTeam())) {
+                if(plays.get(i).isConverted()){
+                    output ++;
+                    eligiblePlays ++;
+                }
+                else
+                    eligiblePlays ++;
+            }
+        }
+        if(eligiblePlays == 0)
+            return 0;
+        return output/eligiblePlays * 100;
+    }
+
+
+    public static double calculateConversionRateAllowedByTeamSituation(ArrayList<FourthDownPlay> plays, String team, int yardsNeeded, int yardsToEndzone){
+        double output = 0;
+        double eligiblePlays = 0;
+
+        for(int i = 0; i < plays.size(); i++)
+        {
+            if(team.equals(plays.get(i).getDefensiveTeam())) {
+                if(yardsNeeded == plays.get(i).getYardsNeeded()){
+                    if (Math.abs(yardsToEndzone - plays.get(i).getYardsToEndzone()) <= 10){
+                        if(plays.get(i).isConverted()){
+                            output ++;
+                            eligiblePlays ++;
+                        }
+                        else{
+                            eligiblePlays ++;
+                        }
+                    }
+                }
+            }
+        }
+        if(eligiblePlays == 0)
+            return 0;
+        return output/eligiblePlays * 100;
+    }
+    public static int countMatchingPlaysByDefensiveTeamSituation(ArrayList<FourthDownPlay> plays, String team, int yardsNeeded, int yardsToEndzone){
+        int eligiblePlays = 0;
+
+        for(int i = 0; i < plays.size(); i++)
+        {
+            if(team.equals(plays.get(i).getDefensiveTeam())) {
+                if(yardsNeeded == plays.get(i).getYardsNeeded()){
+                    if (Math.abs(yardsToEndzone - plays.get(i).getYardsToEndzone()) <= 10){
+                        eligiblePlays ++;
+                    }
+                }
+            }
+        }
+        return eligiblePlays;
+    }
+    public static double calculateMatchupConversionRate(double offensiveRate, double defensiveRate, int offensivePlays, int defensivePlays){
+        double num = (offensiveRate*offensivePlays) + (defensivePlays*defensiveRate);
+        double denom = offensivePlays + defensivePlays;
+        if (denom == 0)
+            return 0;
+        return num/denom;
     }
 }
 
